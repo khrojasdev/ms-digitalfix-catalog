@@ -126,4 +126,56 @@ class ConsumoDeStockServiceTest {
         assertThat(consumos.count()).isZero();
         verify(alertas, never()).publicarSiBajoMinimo(any(Repuesto.class));
     }
+
+    private OrdenAsignadaEvento cancelada(long orden, String clave) {
+        return new OrdenAsignadaEvento(clave, "CANCELADA", orden, EMPRESA, servicioId, "ASIGNADA");
+    }
+
+    @Test
+    void reasignarConElTecnicoEnCaminoOTrasLiberarlaNoVuelveADescontar() {
+        servicio.alAsignar(asignada(19, "CREADA"));
+        assertThat(servicio.alAsignar(asignada(19, "EN_DESPLAZAMIENTO"))).isEmpty();
+        assertThat(servicio.alAsignar(asignada(19, "POR_REASIGNAR"))).isEmpty();
+        assertThat(stock(breaker)).isEqualTo(3);
+    }
+
+    @Test
+    void alCancelarDevuelveLoQueSeDescontoUnaSolaVez() {
+        servicio.alAsignar(asignada(20, "CREADA"));            // breaker 5 -> 3, cable 10 -> 7
+
+        ConsumoDeOrden devuelta = servicio.alCancelar(cancelada(20, "c-20")).orElseThrow();
+        assertThat(devuelta.getDevueltoEn()).isNotNull();
+        assertThat(devuelta.getDetalle()).contains("devuelto: SKU-B +2");
+        assertThat(stock(breaker)).isEqualTo(5);
+        assertThat(stock(cable)).isEqualTo(10);
+
+        // El mismo evento otra vez (o uno repetido con otra clave): no devuelve dos veces.
+        assertThat(servicio.alCancelar(cancelada(20, "c-20"))).isEmpty();
+        assertThat(servicio.alCancelar(cancelada(20, "c-20-bis"))).isEmpty();
+        assertThat(stock(breaker)).isEqualTo(5);
+    }
+
+    @Test
+    void devuelveLoDescontadoAunqueLaRecetaHayaCambiado() {
+        servicio.alAsignar(asignada(21, "CREADA"));            // breaker -2, cable -3
+        serviciosRepuestos.deleteAll();
+        serviciosRepuestos.save(new ServicioRepuesto(servicioId, breaker, 1));
+
+        servicio.alCancelar(cancelada(21, "c-21"));
+        assertThat(stock(breaker)).isEqualTo(5);
+        assertThat(stock(cable)).isEqualTo(10);
+    }
+
+    @Test
+    void cancelarSinDescuentoPrevioNoMueveStock() {
+        // Cancelada antes de asignarse.
+        assertThat(servicio.alCancelar(cancelada(22, "c-22"))).isEmpty();
+
+        // No le alcanzo el stock al asignar: tampoco hay nada que devolver.
+        servicio.alAsignar(asignada(23, "CREADA"));
+        servicio.alAsignar(asignada(24, "CREADA"));
+        servicio.alAsignar(asignada(25, "CREADA"));            // STOCK_INSUFICIENTE
+        assertThat(servicio.alCancelar(cancelada(25, "c-25"))).isEmpty();
+        assertThat(stock(breaker)).isEqualTo(1);
+    }
 }

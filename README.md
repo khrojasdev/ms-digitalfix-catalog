@@ -20,10 +20,15 @@ Nombres en `application.yml` (`amqp.*`). catalog es productor y consumidor:
 | Rol | Exchange | Routing key | Cola / DLQ | Clase |
 |---|---|---|---|---|
 | Productor | `catalogo.stock.exchange` (direct) | `stock.bajo-minimo` | (la consume notify) | `service.StockAlertaPublisher`, beans en `config/RabbitMQConfig` |
-| Consumidor | `ordenes.negocio.exchange` (topic) | `ordenes.eventos.asignada` | `catalogo.stock.ordenes.queue` / `catalogo.stock.ordenes.dlq` | `mensajeria.ordenes.OrdenAsignadaConsumer`, beans en `config/OrdenesRabbitConfig` |
+| Consumidor | `ordenes.negocio.exchange` (topic) | `ordenes.eventos.asignada` y `ordenes.eventos.cancelada` | `catalogo.stock.ordenes.queue` / `catalogo.stock.ordenes.dlq` | `mensajeria.ordenes.OrdenAsignadaConsumer`, beans en `config/OrdenesRabbitConfig` |
 
 Al asignar una orden se descuenta el stock de los repuestos de su servicio (todo o
-nada, una vez por orden, en `ORDER_STOCK_USAGE`).
+nada, una vez por orden, en `ORDER_STOCK_USAGE`, con el detalle por repuesto en
+`ORDER_STOCK_USAGE_LINE`). Una reasignacion (con el tecnico en camino o despues de
+que lo liberara) no vuelve a descontar. Si la orden se cancela, se devuelve
+exactamente lo descontado, aunque la receta del servicio haya cambiado, y una sola
+vez (`DEVUELTO_EN`). Cancelar una orden que nunca se asigno, o a la que no le
+alcanzo el stock, no mueve nada.
 
 | Situacion | Decision (`mensajeria.ProcesadorDeMensajes`) |
 |---|---|

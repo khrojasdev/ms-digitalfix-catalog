@@ -1,6 +1,7 @@
 package cl.duoc.digitalfix.catalog.service;
 
 import cl.duoc.digitalfix.catalog.domain.ConsumoDeOrden;
+import cl.duoc.digitalfix.catalog.domain.LineaDeConsumo;
 import cl.duoc.digitalfix.catalog.domain.ConsumoDeOrden.Resultado;
 import cl.duoc.digitalfix.catalog.domain.Repuesto;
 import cl.duoc.digitalfix.catalog.domain.ServicioRepuesto;
@@ -27,8 +28,11 @@ import java.util.Optional;
  *   registra STOCK_INSUFICIENTE (la orden ya esta asignada en workorders; el
  *   supervisor ve la alerta y repone).
  * - Una vez por orden: si la orden ya tiene registro, el evento se ignora.
- * - Una reasignacion (estadoAnterior = ASIGNADA) no vuelve a descontar.
+ * - Una reasignacion (la orden venia de ASIGNADA, EN_DESPLAZAMIENTO o
+ *   POR_REASIGNAR) no vuelve a descontar.
  * - Despues de descontar se avisa por cada repuesto que quede bajo su minimo.
+ * - Si la orden se cancela, se devuelve exactamente lo que se desconto, una
+ *   sola vez.
  */
 @Service
 public class ConsumoDeStockService {
@@ -60,8 +64,9 @@ public class ConsumoDeStockService {
         if (!"ASIGNADA".equalsIgnoreCase(evento.tipoEvento())) {
             return Optional.empty();
         }
-        if ("ASIGNADA".equalsIgnoreCase(evento.estadoAnterior())) {
-            log.info("Orden {} reasignada: el stock ya se desconto en la primera asignacion.", evento.ordenId());
+        if (evento.estadoAnterior() != null && !"CREADA".equalsIgnoreCase(evento.estadoAnterior())) {
+            log.info("Orden {} reasignada (venia de {}): el stock ya se desconto en la primera asignacion.",
+                    evento.ordenId(), evento.estadoAnterior());
             return Optional.empty();
         }
         if (evento.ordenId() == null || evento.empresaId() == null) {
@@ -124,7 +129,59 @@ public class ConsumoDeStockService {
             detalle.add(r.getSku() + " -" + linea.getCantidad() + " (queda " + r.getStock() + ")");
         }
         bloqueados.forEach(alertas::publicarSiBajoMinimo);
-        return registro(evento, Resultado.DESCONTADO, String.join(", ", detalle));
+        ConsumoDeOrden consumo = registro(evento, Resultado.DESCONTADO, String.join(", ", detalle));
+        for (int i = 0; i < receta.size(); i++) {
+            consumo.agregarLinea(bloqueados.get(i).getId(), receta.get(i).getCantidad());
+        }
+        return consumo;
+    }
+
+    /**
+     * La orden se cancelo: si se le habia descontado stock, se devuelve lo
+     * mismo que se desconto. Cancelar una orden que nunca se asigno (o a la
+     * que no le alcanzo el stock) no mueve nada.
+     *
+     * @return el registro con la devolucion, o vacio si no habia nada que devolver
+     */
+    @Transactional
+    public Optional<ConsumoDeOrden> alCancelar(OrdenAsignadaEvento evento) {
+        if (!"CANCELADA".equalsIgnoreCase(evento.tipoEvento())) {
+            return Optional.empty();
+        }
+        if (evento.ordenId() == null || evento.empresaId() == null) {
+            throw new MensajeInvalido("el evento CANCELADA no trae ordenId o empresaId");
+        }
+        Optional<ConsumoDeOrden> encontrado = consumos.findByCompanyIdAndOrdenId(evento.empresaId(), evento.ordenId());
+        if (encontrado.isEmpty() || !encontrado.get().tieneStockPorDevolver()) {
+            log.info("Orden {} cancelada: no hay stock que devolver ({}).", evento.ordenId(),
+                    encontrado.map(c -> c.getDevueltoEn() != null ? "ya se devolvio" : c.getResultado().name())
+                            .orElse("nunca se desconto"));
+            return Optional.empty();
+        }
+
+        ConsumoDeOrden consumo = encontrado.get();
+        List<String> detalle = new ArrayList<>();
+        for (LineaDeConsumo linea : consumo.getLineas()) {
+            Optional<Repuesto> repuesto = repuestos.bloquearParaDescontar(linea.getRepuestoId(), evento.empresaId());
+            if (repuesto.isEmpty()) {
+                detalle.add("repuesto " + linea.getRepuestoId() + " ya no existe");
+                continue;
+            }
+            Repuesto r = repuesto.get();
+            r.reponer(linea.getCantidad());
+            repuestos.save(r);
+            detalle.add(r.getSku() + " +" + linea.getCantidad() + " (queda " + r.getStock() + ")");
+        }
+        if (consumo.getLineas().isEmpty()) {
+            // Descontado antes de que se guardaran las lineas (V7): no se sabe
+            // con certeza que devolver, se deja constancia para revisarlo a mano.
+            detalle.add("sin detalle de lineas, revisar a mano");
+            log.warn("Orden {} cancelada: el descuento no tiene lineas guardadas; revisar el stock a mano.",
+                    evento.ordenId());
+        }
+        consumo.marcarDevuelto(evento.eventKey(), String.join(", ", detalle));
+        log.info("Orden {} cancelada: {}", evento.ordenId(), String.join(", ", detalle));
+        return Optional.of(consumos.save(consumo));
     }
 
     private static ConsumoDeOrden registro(OrdenAsignadaEvento evento, Resultado resultado, String detalle) {

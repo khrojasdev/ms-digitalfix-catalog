@@ -13,8 +13,8 @@ import org.springframework.context.annotation.Configuration;
  * catalog tambien es CONSUMIDOR: escucha las ordenes ASIGNADAS para descontar
  * el stock de los repuestos del servicio.
  *
- * La cola se enlaza al exchange topic de negocio solo con la routing key
- * ordenes.eventos.asignada (no recibe las demas). Si el mensaje falla, el NACK
+ * La cola se enlaza al exchange topic de negocio solo con las routing keys
+ * ordenes.eventos.asignada y ordenes.eventos.cancelada (no recibe las demas). Si el mensaje falla, el NACK
  * sin reencolar lo manda a la DLQ por el exchange por defecto, igual que en
  * audit, report y notify.
  */
@@ -32,6 +32,9 @@ public class OrdenesRabbitConfig {
 
     @Value("${amqp.routing-key.orden-asignada}")
     private String routingKey;
+
+    @Value("${amqp.routing-key.orden-cancelada}")
+    private String routingKeyCancelada;
 
     /** Mismas propiedades con que lo declara workorders (durable, sin auto-borrado). */
     @Bean
@@ -55,5 +58,11 @@ public class OrdenesRabbitConfig {
     @Bean
     public Binding stockOrdenesBinding(Queue stockOrdenesQueue, TopicExchange negocioExchange) {
         return BindingBuilder.bind(stockOrdenesQueue).to(negocioExchange).with(routingKey);
+    }
+
+    /** Las cancelaciones llegan a la misma cola: el stock se devuelve en orden con los descuentos. */
+    @Bean
+    public Binding stockOrdenesCanceladasBinding(Queue stockOrdenesQueue, TopicExchange negocioExchange) {
+        return BindingBuilder.bind(stockOrdenesQueue).to(negocioExchange).with(routingKeyCancelada);
     }
 }

@@ -14,7 +14,8 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 
 /**
- * Dominio ordenes: consume ordenes.eventos.asignada y descuenta el stock.
+ * Dominio ordenes: consume ordenes.eventos.asignada (descuenta el stock) y
+ * ordenes.eventos.cancelada (lo devuelve).
  *
  * "Stock insuficiente" es una respuesta de negocio (queda registrada y se
  * confirma), no un error. ACK, reintento y DLQ los decide
@@ -39,7 +40,13 @@ public class OrdenAsignadaConsumer {
 
     @RabbitListener(queues = "${amqp.queue.stock-ordenes}", ackMode = "MANUAL")
     public void consumir(String mensajeJson, Channel channel, @Header(AmqpHeaders.DELIVERY_TAG) long tag) throws IOException {
-        procesador.procesar(cola, channel, tag,
-                () -> consumo.alAsignar(objectMapper.readValue(mensajeJson, OrdenAsignadaEvento.class)));
+        procesador.procesar(cola, channel, tag, () -> {
+            OrdenAsignadaEvento evento = objectMapper.readValue(mensajeJson, OrdenAsignadaEvento.class);
+            if ("CANCELADA".equalsIgnoreCase(evento.tipoEvento())) {
+                consumo.alCancelar(evento);
+            } else {
+                consumo.alAsignar(evento);
+            }
+        });
     }
 }
