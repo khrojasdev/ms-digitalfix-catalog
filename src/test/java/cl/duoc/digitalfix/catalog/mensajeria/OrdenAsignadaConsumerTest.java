@@ -62,4 +62,16 @@ class OrdenAsignadaConsumerTest {
         verify(consumo, times(1)).alAsignar(any());
         verify(canal).basicNack(10L, false, false);
     }
+
+    @Test
+    void unaCancelacionVaALaDevolucionDeStock() throws Exception {
+        String json = "{\"eventKey\":\"k2\",\"tipoEvento\":\"CANCELADA\",\"ordenId\":5,\"empresaId\":1,"
+                + "\"servicioId\":3,\"estadoAnterior\":\"ASIGNADA\"}";
+
+        consumidor.consumir(json, canal, 10L);
+
+        verify(consumo).alCancelar(any());
+        verify(consumo, never()).alAsignar(any());
+        verify(canal).basicAck(10L, false);
+    }
 }

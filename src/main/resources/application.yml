@@ -43,6 +43,8 @@ amqp:
   routing-key:
     stock-bajo-minimo: stock.bajo-minimo
     orden-asignada: ordenes.eventos.asignada
+    # Al cancelarse una orden se devuelve el stock que se le habia descontado.
+    orden-cancelada: ordenes.eventos.cancelada
   # Fallas transitorias (base de datos o red): cuantas veces se intenta y la
   # espera inicial, que se duplica en cada intento. Ver mensajeria.ProcesadorDeMensajes.
   reintentos:

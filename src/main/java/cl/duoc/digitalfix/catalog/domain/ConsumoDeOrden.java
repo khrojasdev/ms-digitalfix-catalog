@@ -1,7 +1,10 @@
 package cl.duoc.digitalfix.catalog.domain;
 
 import jakarta.persistence.*;
+
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Registro de que la orden ya paso por el descuento de stock, y con que
@@ -42,6 +45,17 @@ public class ConsumoDeOrden {
     @Column(name = "CREADO_EN", nullable = false)
     private Instant creadoEn;
 
+    /** Lo que se desconto, para devolverlo tal cual si la orden se cancela. */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "ORDER_STOCK_USAGE_LINE", joinColumns = @JoinColumn(name = "USAGE_ID"))
+    private List<LineaDeConsumo> lineas = new ArrayList<>();
+
+    @Column(name = "DEVUELTO_EN")
+    private Instant devueltoEn;
+
+    @Column(name = "DEVOLUCION_EVENT_KEY", length = 64)
+    private String devolucionEventKey;
+
     protected ConsumoDeOrden() { }
 
     public ConsumoDeOrden(Long companyId, Long ordenId, Long servicioId, String eventKey,
@@ -57,6 +71,22 @@ public class ConsumoDeOrden {
     @PrePersist
     void alCrear() { this.creadoEn = Instant.now(); }
 
+    public void agregarLinea(Long repuestoId, int cantidad) {
+        lineas.add(new LineaDeConsumo(repuestoId, cantidad));
+    }
+
+    /** Hubo descuento y todavia no se devolvio. */
+    public boolean tieneStockPorDevolver() {
+        return resultado == Resultado.DESCONTADO && devueltoEn == null;
+    }
+
+    public void marcarDevuelto(String eventKey, String detalleDevolucion) {
+        this.devueltoEn = Instant.now();
+        this.devolucionEventKey = eventKey == null || eventKey.length() <= 64 ? eventKey : eventKey.substring(0, 64);
+        String nuevo = (detalle == null ? "" : detalle + " | ") + "devuelto: " + detalleDevolucion;
+        this.detalle = nuevo.length() <= 500 ? nuevo : nuevo.substring(0, 500);
+    }
+
     public Long getId() { return id; }
     public Long getCompanyId() { return companyId; }
     public Long getOrdenId() { return ordenId; }
@@ -65,4 +95,7 @@ public class ConsumoDeOrden {
     public Resultado getResultado() { return resultado; }
     public String getDetalle() { return detalle; }
     public Instant getCreadoEn() { return creadoEn; }
+    public List<LineaDeConsumo> getLineas() { return List.copyOf(lineas); }
+    public Instant getDevueltoEn() { return devueltoEn; }
+    public String getDevolucionEventKey() { return devolucionEventKey; }
 }
